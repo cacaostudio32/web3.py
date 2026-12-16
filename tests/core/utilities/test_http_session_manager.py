@@ -228,6 +228,34 @@ def test_stream_timeout_checked_between_partial_reads():
     assert response.raw.tell() == 4
 
 
+@pytest.mark.parametrize("expired", [False, True])
+def test_stream_without_read1_uses_one_byte_reads(mocker, expired):
+    class LegacyHTTPResponse(HTTPResponse):
+        def __getattribute__(self, name):
+            if name == "read1":
+                raise AttributeError(name)
+            return super().__getattribute__(name)
+
+    response = Response()
+    response.raw = LegacyHTTPResponse(
+        body=io.BytesIO(b"abcd"),
+        headers={"Content-Length": "4"},
+        preload_content=False,
+    )
+    clock = mocker.patch("web3._utils.http_session_manager.time")
+    clock.time.return_value = 2 if expired else 0
+    if expired:
+        with pytest.raises(TimeExhausted):
+            HTTPSessionManager._handle_streaming_response(response, start=0, timeout=1)
+        assert response.raw.tell() == 1
+    else:
+        result = HTTPSessionManager._handle_streaming_response(
+            response, start=0, timeout=1
+        )
+        assert result == b"abcd"
+        assert clock.time.call_count == 4
+
+
 def test_stream_decodes_compressed_response():
     body = b"hello" * 5_000
     response = Response()
